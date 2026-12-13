@@ -12,7 +12,9 @@ Two identity behaviours exist today:
 
 - **`search`** (geologic mapping — linework + polygon units): the face has no identity of
   its own; it is *derived by searching another table* — the dominant `polygon_type` under
-  the face, area-weighted — and assigned *after* faces dissolve freely. `faces_are_joinable`
+  the face, weighted by the area each polygon shares with it, with markers (polygons whose
+  optional `priority` is above 0) ranked over painted polygons — and assigned *after* faces
+  dissolve freely. `faces_are_joinable`
   is a no-op (returns `false`); dissolves are gated only by contact lines. This is the
   library's **reference** strategy.
 - **`direct`** (map footprints / compilations today; direct-identity linework later): the

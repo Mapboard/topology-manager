@@ -10,7 +10,16 @@ declared column metadata; this file only installs the resolution functions.
 */
 
 /*
-Get the polygon-type identifier for a face, by greatest overlapping polygon area.
+Get the polygon-type identifier for a face, from the polygons that overlap it.
+
+Evidence is ranked. A polygon's `priority` comes first (0 for a painted
+polygon; higher for a marker, a small polygon placed to say "this face is
+unit X"). Among markers the newest wins. Painted polygons are weighted by the
+area they share with the face, so one that a new contact cuts across still
+identifies both sides in proportion.
+
+`priority` is optional: {polygon_priority} is the column when the polygon
+table has one and a constant 0 otherwise (decided when this is installed).
 */
 CREATE OR REPLACE FUNCTION {topo_schema}.identity_for_area(
   face geometry,
@@ -24,7 +33,14 @@ WITH polygon AS (
 SELECT
   p.id,
   p.type,
-  p.geometry
+  {polygon_priority} priority,
+  -- A polygon inside the face counts whole; one that crosses its boundary
+  -- counts for the part inside.
+  CASE
+    WHEN ST_Contains(face, p.geometry) THEN p.geometry
+    WHEN ST_IsValid(p.geometry) THEN ST_Intersection(face, p.geometry)
+    ELSE ST_Intersection(face, ST_MakeValid(p.geometry))
+  END geometry
 FROM {data_schema}.polygon p
 JOIN {data_schema}.map_layer ml
   ON p.map_layer = ml.id
@@ -35,16 +51,24 @@ JOIN {data_schema}.polygon_type pt
   ON pt.id = mlpt.type
 WHERE ml.id = _map_layer
   AND coalesce(pt.topological, ml.topological)
-  AND ST_Contains(face, p.geometry)
+  AND ST_Intersects(face, p.geometry)
+),
+evidence AS (
+SELECT
+  type,
+  max(priority) priority,
+  max(id) FILTER (WHERE priority > 0) newest_marker,
+  ST_Area(ST_Union(geometry)) area
+FROM polygon
+GROUP BY type
 )
--- Assign face that has the greatest area of polygons
--- assigned to it within the feature
 SELECT
   type
 INTO result
-FROM polygon
-GROUP BY type
-ORDER BY ST_Area(ST_Union(geometry)) DESC
+FROM evidence
+-- Sharing only a boundary with the face is not evidence
+WHERE area > 0
+ORDER BY priority DESC, newest_marker DESC NULLS LAST, area DESC, type
 LIMIT 1;
 
 RETURN result;
