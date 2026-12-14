@@ -78,8 +78,14 @@ CREATE TABLE IF NOT EXISTS {data_schema}.polygon (
   map_layer     integer NOT NULL REFERENCES {data_schema}.map_layer(id) ON UPDATE CASCADE,
   created       timestamp without time zone DEFAULT now(),
   name          text,
+  -- Rank as evidence of a face's unit: 0 for a painted polygon, higher for a
+  -- marker placed to name the face it sits in (see identity/search.sql).
+  priority      integer NOT NULL DEFAULT 0,
   FOREIGN KEY (type, map_layer) REFERENCES {data_schema}.map_layer_polygon_type(type, map_layer) ON UPDATE CASCADE
 );
+
+ALTER TABLE {data_schema}.polygon
+  ADD COLUMN IF NOT EXISTS priority integer NOT NULL DEFAULT 0;
 
 CREATE INDEX IF NOT EXISTS {index_prefix}_polygon_geometry_idx
   ON {data_schema}.polygon USING gist (geometry);

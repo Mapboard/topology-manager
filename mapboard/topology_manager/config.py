@@ -76,7 +76,21 @@ _fixtures_dir = Path(__file__).parent / "fixtures"
 
 
 def _install_search_strategy(ctx: "TopologyContext") -> None:
-    ctx.database.run_sql(_fixtures_dir / "identity" / "search.sql")
+    # Polygons may carry a `priority` (markers outrank painted polygons). The
+    # column is optional, so a host's own polygon table need not have it.
+    has_priority = ctx.database.run_query(
+        """SELECT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = :schema
+            AND table_name = 'polygon'
+            AND column_name = 'priority'
+        )""",
+        {"schema": ctx.data_schema},
+    ).scalar()
+    ctx.database.run_sql(
+        _fixtures_dir / "identity" / "search.sql",
+        {"polygon_priority": SQL("p.priority" if has_priority else "0")},
+    )
 
 
 SEARCH_STRATEGY = IdentityStrategy(
