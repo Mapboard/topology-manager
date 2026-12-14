@@ -89,6 +89,21 @@ existing call site already routes through these names, so nothing downstream cha
 - `faces_are_joinable(f1, f2, map_layer) -> bool` — do two faces dissolve together on identity grounds
 - `map_face_is_identified(map_face) -> bool` — does a face have an assigned identity
 
+The `search` strategy splits `identity_for_area` in two, so that how evidence is
+weighed can change on its own (`fixtures/identity/search.sql`):
+
+- `identity_evidence(face, map_layer) -> setof identity_evidence` — the facts: per
+  polygon type with polygons sharing area with the face, its highest `priority`, its
+  newest marker (a polygon with `priority > 0`) and the area shared.
+- `identity_from_evidence(identity_evidence[]) -> identity` — the policy: priority,
+  then newest marker, then area, then type. It reads no tables, so it is tested on
+  literal rows (`tests/core/test_13_identity_policy.py`).
+
+These two are the strategy's own and not part of the contract above. A host that wants
+another policy replaces `identity_from_evidence` after install (a reinstall puts the
+default back) or supplies its own strategy; a policy that needs another fact adds a
+field to the `identity_evidence` type.
+
 ### Selection
 
 - The library defines `config.SEARCH_STRATEGY` (the **reference**/default).

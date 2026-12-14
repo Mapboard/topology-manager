@@ -16,6 +16,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   wins. The column is optional. The library's own `polygon` table has it; a
   host's table without it is read as all 0 (decided when the strategy's
   functions are installed, so reinstall them after adding the column).
+- `search` identity: the choice is its own function. `identity_evidence(face,
+  map_layer)` returns the facts per polygon type (priority, newest marker,
+  shared area) and `identity_from_evidence(evidence[])` picks the type from
+  them without reading a table; `identity_for_area` joins the two. Replace
+  `identity_from_evidence` to weigh evidence differently.
 - Update map faces by moving topology primitives between existing faces instead
   of deleting and recreating them (#27). New `FaceUpdateMode` setting
   (`create_context(face_update_mode=...)`, `MAPBOARD_FACE_UPDATE_MODE`,

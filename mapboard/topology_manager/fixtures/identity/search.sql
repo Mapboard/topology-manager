@@ -10,25 +10,42 @@ declared column metadata; this file only installs the resolution functions.
 */
 
 /*
-Get the polygon-type identifier for a face, from the polygons that overlap it.
+A face's identity is found in two steps, kept apart so the second can change
+without touching the first:
 
-Evidence is ranked. A polygon's `priority` comes first (0 for a painted
-polygon; higher for a marker, a small polygon placed to say "this face is
-unit X"). Among markers the newest wins. Painted polygons are weighted by the
-area they share with the face, so one that a new contact cuts across still
-identifies both sides in proportion.
+1. `identity_evidence` gathers the facts: for each polygon type with polygons
+   in the face, how much area they share with it and how they were placed.
+2. `identity_from_evidence` is the policy: given those facts, which type the
+   face takes. It reads no tables, so it can be tried with literal rows.
+
+`identity_for_area` (what the rest of the library calls) only joins the two.
+To change how evidence is weighed, replace `identity_from_evidence`; to give it
+more to weigh, add a field to the `identity_evidence` type and fill it in.
+*/
+
+DROP TYPE IF EXISTS {topo_schema}.identity_evidence CASCADE;
+/** What the polygons of one type say about a face. */
+CREATE TYPE {topo_schema}.identity_evidence AS (
+  type text,             -- the polygon type
+  priority integer,      -- highest priority among its polygons in the face (0: painted)
+  newest_marker integer, -- newest polygon id among those with priority > 0, if any
+  area double precision  -- area its polygons share with the face (their union)
+);
+
+/*
+The evidence for a face's identity: one row per polygon type with polygons that
+share area with the face. Types the layer does not allow, and non-topological
+ones, are left out. A polygon that only touches the face's boundary shares no
+area with it and is not evidence.
 
 `priority` is optional: {polygon_priority} is the column when the polygon
 table has one and a constant 0 otherwise (decided when this is installed).
 */
-CREATE OR REPLACE FUNCTION {topo_schema}.identity_for_area(
+CREATE OR REPLACE FUNCTION {topo_schema}.identity_evidence(
   face geometry,
   _map_layer integer
   )
-  RETURNS text AS $$
-DECLARE result text;
-BEGIN
--- Get polygons in requisite topology
+  RETURNS SETOF {topo_schema}.identity_evidence AS $$
 WITH polygon AS (
 SELECT
   p.id,
@@ -55,25 +72,49 @@ WHERE ml.id = _map_layer
 ),
 evidence AS (
 SELECT
-  type,
-  max(priority) priority,
-  max(id) FILTER (WHERE priority > 0) newest_marker,
+  type::text,
+  max(priority)::integer priority,
+  (max(id) FILTER (WHERE priority > 0))::integer newest_marker,
   ST_Area(ST_Union(geometry)) area
 FROM polygon
 GROUP BY type
 )
-SELECT
-  type
-INTO result
+SELECT type, priority, newest_marker, area
 FROM evidence
--- Sharing only a boundary with the face is not evidence
-WHERE area > 0
-ORDER BY priority DESC, newest_marker DESC NULLS LAST, area DESC, type
-LIMIT 1;
+WHERE area > 0;
+$$ LANGUAGE SQL STABLE;
 
-RETURN result;
-END
-$$ LANGUAGE plpgsql;
+/*
+The policy: which type a face takes, given the evidence for each.
+
+A polygon's `priority` comes first (0 for a painted polygon; higher for a
+marker, a small polygon placed to say "this face is unit X"), so a marker
+outranks painted polygons whatever their area. Among markers the newest wins.
+Painted polygons are weighted by the area they share with the face, so one
+that a new contact cuts across still identifies both sides in proportion.
+The type breaks ties, to keep the answer stable.
+
+NULL when there is no evidence.
+*/
+CREATE OR REPLACE FUNCTION {topo_schema}.identity_from_evidence(
+  evidence {topo_schema}.identity_evidence[]
+  )
+  RETURNS text AS $$
+SELECT e.type
+FROM unnest(evidence) e
+ORDER BY e.priority DESC, e.newest_marker DESC NULLS LAST, e.area DESC, e.type
+LIMIT 1;
+$$ LANGUAGE SQL IMMUTABLE;
+
+/* Get the polygon-type identifier for a face, from the polygons that overlap it. */
+CREATE OR REPLACE FUNCTION {topo_schema}.identity_for_area(
+  face geometry,
+  _map_layer integer
+  )
+  RETURNS text AS $$
+SELECT {topo_schema}.identity_from_evidence(array_agg(e))
+FROM {topo_schema}.identity_evidence(face, _map_layer) e;
+$$ LANGUAGE SQL STABLE;
 
 /** We can compute the face's identity by looking at the unit id of the relation */
 CREATE OR REPLACE FUNCTION {topo_schema}.identity_for_face(face_id integer, map_layer integer)
