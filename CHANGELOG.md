@@ -4,6 +4,49 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## Unreleased
+
+- `search` identity: a face's unit is now weighted by the area each polygon
+  *shares* with the face, not only by polygons wholly inside it, so a polygon a
+  new contact cuts across names both sides (it used to name neither). A polygon
+  that only touches the face's boundary is not evidence.
+- `search` identity: polygons may carry a `priority` (default 0). A polygon
+  with a higher priority is a marker, placed to name the face it is in: it
+  outranks painted polygons whatever their area, and among markers the newest
+  wins. The column is optional. The library's own `polygon` table has it; a
+  host's table without it is read as all 0 (decided when the strategy's
+  functions are installed, so reinstall them after adding the column).
+- `search` identity: the choice is its own function. `identity_evidence(face,
+  map_layer)` returns the facts per polygon type (priority, newest marker,
+  shared area) and `identity_from_evidence(evidence[])` picks the type from
+  them without reading a table; `identity_for_area` joins the two. Replace
+  `identity_from_evidence` to weigh evidence differently.
+- Update map faces by moving topology primitives between existing faces instead
+  of deleting and recreating them (#27). New `FaceUpdateMode` setting
+  (`create_context(face_update_mode=...)`, `MAPBOARD_FACE_UPDATE_MODE`,
+  `--face-update-mode`): `move` (default) or the legacy `replace`. In both modes
+  the remainder of any face that loses primitives is re-seeded, so a
+  reprioritization no longer leaves a region without a face, disconnected
+  remainders are split into one face per component, and every delete clears the
+  topogeometry (no orphaned `relation` rows).
+- Two short-circuits keep small changes cheap against large faces: a shed face
+  whose remainder is still connected (checked locally) is settled in place
+  rather than re-walked, and the dissolve absorbs settled map faces whole.
+- `--engine plpgsql` (`TOPO_ENGINE`) runs the face loop server-side in chunks
+  (`update_dirty_faces`), one round trip per chunk instead of two per component.
+- `commands/update_faces` is now a package: `dissolve` (components), `store`
+  (primitive-level CRUD over `map_face`, backed by the new
+  `fixtures/07.1-map-face-elements.sql` functions), `persist` (the two modes),
+  `loop` (the dirty-face queue). `helpers` re-exports the old names.
+- The update pipeline now drains the deferred `__edge_relation` cache
+  (`rebuild_dirty_edge_relations`) before dissolving faces, so face-based
+  boundaries added since the last update act as barriers.
+- `TopologyInspector` gains `orphaned_relations`, `faces_match_topology`,
+  `unfaced_primitives` and `n_dirty_faces`; `check_topology_setup` verifies the
+  face-update functions compiled.
+- Fix the `update-faces` CLI command's signature and the test/README spelling of
+  `TOPO_TESTING_DATABASE_URL`.
+
 ## `[5.0.0]` - 2026-06-11
 
 - Switch to UV

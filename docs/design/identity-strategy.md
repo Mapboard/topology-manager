@@ -12,7 +12,9 @@ Two identity behaviours exist today:
 
 - **`search`** (geologic mapping — linework + polygon units): the face has no identity of
   its own; it is *derived by searching another table* — the dominant `polygon_type` under
-  the face, area-weighted — and assigned *after* faces dissolve freely. `faces_are_joinable`
+  the face, weighted by the area each polygon shares with it, with markers (polygons whose
+  optional `priority` is above 0) ranked over painted polygons — and assigned *after* faces
+  dissolve freely. `faces_are_joinable`
   is a no-op (returns `false`); dissolves are gated only by contact lines. This is the
   library's **reference** strategy.
 - **`direct`** (map footprints / compilations today; direct-identity linework later): the
@@ -86,6 +88,21 @@ existing call site already routes through these names, so nothing downstream cha
 - `identity_for_face(face_id, map_layer) -> identity` — resolve identity of a topology face
 - `faces_are_joinable(f1, f2, map_layer) -> bool` — do two faces dissolve together on identity grounds
 - `map_face_is_identified(map_face) -> bool` — does a face have an assigned identity
+
+The `search` strategy splits `identity_for_area` in two, so that how evidence is
+weighed can change on its own (`fixtures/identity/search.sql`):
+
+- `identity_evidence(face, map_layer) -> setof identity_evidence` — the facts: per
+  polygon type with polygons sharing area with the face, its highest `priority`, its
+  newest marker (a polygon with `priority > 0`) and the area shared.
+- `identity_from_evidence(identity_evidence[]) -> identity` — the policy: priority,
+  then newest marker, then area, then type. It reads no tables, so it is tested on
+  literal rows (`tests/core/test_13_identity_policy.py`).
+
+These two are the strategy's own and not part of the contract above. A host that wants
+another policy replaces `identity_from_evidence` after install (a reinstall puts the
+default back) or supplies its own strategy; a policy that needs another fact adds a
+field to the `identity_evidence` type.
 
 ### Selection
 
