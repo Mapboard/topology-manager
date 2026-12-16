@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+- Live updates (`commands/live_update.py`, `topo live-update`,
+  `TopologyManager.live_update` / `.status` / `.lock`): the update run in short
+  passes that can be windowed to an area, each reported as a `TopologyStatus`
+  (also sent on the `topology_status` channel). `topology_lock` is an advisory
+  lock for one writer per topology. `FaceUpdateLoop.run` takes `reshaped`, the
+  full dirty set when its seeds are only part of it.
+- Fixed: linework notifications carried no envelope (`ST_Union` with a null).
+
 - `search` identity: a face's unit is now weighted by the area each polygon
   *shares* with the face, not only by polygons wholly inside it, so a polygon a
   new contact cuts across names both sides (it used to name neither). A polygon
@@ -60,11 +68,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   exterior bounding edges of each area)
 - Add `rebuild-edge-relations` (and a `validate_edge_relations` API) to repair the
   `__edge_relation` cache if its triggers fall out of sync
-- Speed up face dissolving: connected components are computed server-side
-  (PL/pgSQL `dissolve_groups`) over a joinable face graph built once per layer,
-  replacing the per-dirty-face graph rebuild.
-- `incremental` face updates now mean *checkpointed persistence* (commit per
-  dissolve group), decoupling persistence from the adjacency join graph
+- Speed up face dissolving: each dirty face's component is expanded lazily
+  server-side (PL/pgSQL `dissolve_component`, a frontier BFS over indexed temp
+  tables that only touches edges incident to faces already reached), replacing
+  the per-dirty-face rebuild of the whole joinable graph. Python filters already-
+  dissolved faces out of the dirty list so each component is computed once.
+- `incremental` face updates now mean *checkpointed persistence* (commit every
+  `persist_interval` dissolves, default 100), decoupling persistence from the
+  adjacency join graph
 - Add a post-installation setup check (`check_topology_setup` /
   `assert_topology_setup`, run by `create_tables`) that verifies the identity
   column, identity functions, and boundary table/topogeometry exist — surfacing a

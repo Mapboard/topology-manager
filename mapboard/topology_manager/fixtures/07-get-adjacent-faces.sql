@@ -111,8 +111,8 @@ $$ LANGUAGE SQL STABLE;
 
 
 /** Dissolve a single joinable component, expanded lazily outward from a seed
-face. Unlike dissolve_groups (which builds the whole layer's adjacency up front),
-this touches only edges incident to faces already reached, so its cost is
+face. Unlike joinable_face_edges (which builds the whole layer's adjacency up
+front), this touches only edges incident to faces already reached, so its cost is
 proportional to the component, not the layer — the right shape for incremental,
 dirty-face-driven updates where the caller loops one component at a time.
 Settled map faces reached by the walk are absorbed whole (see the loop). Returns

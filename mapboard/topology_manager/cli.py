@@ -76,6 +76,32 @@ def _update(
         start_watcher(**kwargs)
 
 
+@app.command(name="live-update")
+def _live_update(
+    window: Optional[str] = Option(
+        None, help="xmin,ymin,xmax,ymax in the topology's SRID: solve this area first"
+    ),
+    window_only: bool = Option(False, help="Leave what is outside the window queued"),
+    composite_layers: bool = Option(False, help="Update composite layers"),
+):
+    """Update the topology in short passes, reporting each"""
+    from .commands.live_update import live_update
+
+    ctx = get_context()
+    windows = [None]
+    if window is not None:
+        box = tuple(float(v) for v in window.split(","))
+        windows = [box] if window_only else [box, None]
+
+    def report(status):
+        console.print(
+            f"[dim]{status.state:<10}[/dim] {status.queued_lines} lines waiting, "
+            f"{status.dirty_faces} faces, pass {status.passes}"
+        )
+
+    live_update(ctx, windows, on_status=report, composite_layers=composite_layers)
+
+
 @app.command(name="update-contacts")
 def _update_contacts(fix_failed: bool = False):
     """Update contacts"""

@@ -24,7 +24,7 @@ BEGIN
   IF (TG_OP = 'UPDATE' OR TG_OP = 'DELETE') THEN
     FOR _rec IN SELECT * FROM old_table LOOP
         raise notice 'linework_notify: old table: %', _rec;
-        envelope := ST_Union(envelope, ST_Envelope(_rec.geometry));
+        envelope := ST_Envelope(ST_Collect(envelope, ST_Envelope(_rec.geometry)));
         __map_layers := array_append(__map_layers, _rec.map_layer);
     END loop;
   END IF;
@@ -32,7 +32,7 @@ BEGIN
   IF (TG_OP = 'INSERT' OR TG_OP = 'UPDATE') THEN
     FOR _rec IN SELECT * FROM new_table LOOP
         raise notice 'linework_notify: new table: %', _rec;
-        envelope := ST_Union(envelope, ST_Envelope(_rec.geometry));
+        envelope := ST_Envelope(ST_Collect(envelope, ST_Envelope(_rec.geometry)));
         __map_layers := array_append(__map_layers, _rec.map_layer);
     END loop;
   END IF;

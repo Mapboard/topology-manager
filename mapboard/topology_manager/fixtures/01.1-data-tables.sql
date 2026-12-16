@@ -37,6 +37,12 @@ CREATE TABLE IF NOT EXISTS {data_schema}.polygon_type (
     topological boolean
 );
 
+-- Tables from before types could opt in or out of topology
+ALTER TABLE {data_schema}.linework_type
+  ADD COLUMN IF NOT EXISTS topological boolean;
+ALTER TABLE {data_schema}.polygon_type
+  ADD COLUMN IF NOT EXISTS topological boolean;
+
 /**
 Linking tables for the next stage of this
 */
@@ -66,6 +72,12 @@ CREATE TABLE IF NOT EXISTS {data_schema}.linework (
   covered       boolean DEFAULT false,
   FOREIGN KEY (type, map_layer) REFERENCES {data_schema}.map_layer_linework_type(type, map_layer) ON UPDATE CASCADE
 );
+
+-- Tables from before composite layers
+ALTER TABLE {data_schema}.linework
+  ADD COLUMN IF NOT EXISTS source_id integer REFERENCES {data_schema}.linework(id) ON DELETE CASCADE,
+  ADD COLUMN IF NOT EXISTS source_layer integer REFERENCES {data_schema}.map_layer(id) ON DELETE CASCADE,
+  ADD COLUMN IF NOT EXISTS covered boolean DEFAULT false;
 
 CREATE INDEX IF NOT EXISTS {index_prefix}_linework_geometry_idx
   ON {data_schema}.linework USING gist (geometry);

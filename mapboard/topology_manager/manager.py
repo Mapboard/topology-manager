@@ -10,6 +10,7 @@ from .commands.create_tables import create_tables
 from .commands.check_setup import check_topology_setup
 from .commands.edge_relations import rebuild_edge_relations, validate_edge_relations
 from .commands.rebuild_layer_constraints import rebuild_layer_constraints
+from .commands.live_update import live_update, topology_lock, topology_status
 
 
 class TopologyManager:
@@ -50,6 +51,18 @@ class TopologyManager:
     def update(self, **kwargs):
         """Run a full topology update (contacts → faces → clean → composite)."""
         update(self._ctx, **kwargs)
+
+    def live_update(self, windows=(None,), **kwargs):
+        """Bring the topology up to date in short, optionally windowed passes."""
+        return live_update(self._ctx, windows, **kwargs)
+
+    def status(self, window=None):
+        """What is queued: lines waiting, lines refused, dirty faces."""
+        return topology_status(self._ctx, window)
+
+    def lock(self, *, wait: bool = False):
+        """Context manager holding the topology for one writer."""
+        return topology_lock(self._ctx, wait=wait)
 
     def update_contacts(self, **kwargs):
         """Recalculate linework contacts."""

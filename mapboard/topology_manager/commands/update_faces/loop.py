@@ -44,7 +44,15 @@ class FaceUpdateLoop:
         self.batch_size = batch_size
         self.progress = progress
 
-    def run(self, seeds: Iterable[DirtyFace]) -> FaceUpdateStats:
+    def run(
+        self,
+        seeds: Iterable[DirtyFace],
+        *,
+        reshaped: Optional[Iterable[DirtyFace]] = None,
+    ) -> FaceUpdateStats:
+        """Settle `seeds`. `reshaped` names every primitive whose shape may have
+        changed when the seeds are only part of the dirty set (a windowed
+        update); it defaults to the seeds."""
         seeds = list(seeds)
         queue: deque[DirtyFace] = deque(seeds)
         settled: dict[int, set[int]] = defaultdict(set)
@@ -52,7 +60,7 @@ class FaceUpdateLoop:
         stats.seeds = len(seeds)
 
         t0 = perf_counter()
-        self.persister.begin_run(seeds)
+        self.persister.begin_run(seeds if reshaped is None else list(reshaped))
         try:
             with Progress(disable=not self.progress) as progress:
                 bar = progress.add_task("Updating faces", total=len(seeds))

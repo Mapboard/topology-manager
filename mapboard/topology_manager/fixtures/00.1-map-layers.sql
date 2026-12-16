@@ -17,6 +17,11 @@ CREATE TABLE IF NOT EXISTS {data_schema}.map_layer (
     -- derived_from integer[],
 );
 
+-- Tables from before composite layers
+ALTER TABLE {data_schema}.map_layer
+  ADD COLUMN IF NOT EXISTS editable boolean DEFAULT true,
+  ADD COLUMN IF NOT EXISTS composited_from integer[];
+
 /** Trigger for composite layer constraints */
 -- Check that all layers in composited_from exist.
 -- This is in lieu of having a foreign key constraint on map_layer.composited_from

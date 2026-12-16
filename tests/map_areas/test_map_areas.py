@@ -6,7 +6,7 @@ from mapboard.topology_manager.commands import (
 )
 from mapboard.topology_manager.commands.update_topology import update
 from mapboard.topology_manager.commands.update_faces.helpers import get_adjacent_faces
-from mapboard.topology_manager import TopologyInspector
+from mapboard.topology_manager.test_helpers import TopologyInspector
 
 from .support import add_map, geom, row_count
 

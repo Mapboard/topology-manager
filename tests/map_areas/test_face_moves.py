@@ -15,7 +15,7 @@ Only `move` mode additionally guarantees that untouched faces keep their ids.
 from pytest import fixture
 from shapely.geometry import Point
 
-from mapboard.topology_manager import TopologyInspector
+from mapboard.topology_manager.test_helpers import TopologyInspector
 from mapboard.topology_manager.commands.update_faces import update_faces
 from mapboard.topology_manager.commands.update_topology import update
 from mapboard.topology_manager.config import FaceUpdateMode
