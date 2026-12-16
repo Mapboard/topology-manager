@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+- Live updates (`commands/live_update.py`, `topo live-update`,
+  `TopologyManager.live_update` / `.status` / `.lock`): the update run in short
+  passes that can be windowed to an area, each reported as a `TopologyStatus`
+  (also sent on the `topology_status` channel). `topology_lock` is an advisory
+  lock for one writer per topology. `FaceUpdateLoop.run` takes `reshaped`, the
+  full dirty set when its seeds are only part of it.
+- Fixed: linework notifications carried no envelope (`ST_Union` with a null).
+
 - `search` identity: a face's unit is now weighted by the area each polygon
   *shares* with the face, not only by polygons wholly inside it, so a polygon a
   new contact cuts across names both sides (it used to name neither). A polygon
