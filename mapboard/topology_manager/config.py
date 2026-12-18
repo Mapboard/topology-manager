@@ -7,7 +7,7 @@ from sqlalchemy.sql.expression import TextClause
 from contextvars import ContextVar
 from sqlalchemy.dialects.postgresql import base as pg
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 
 class Database(BaseDatabase):
@@ -63,6 +63,10 @@ class IdentityStrategy:
     # Reserved: the SQL currently hardcodes "or"; "and" is for the future
     # direct-identity linework mode.
     combinator: str = "or"
+    # Give a unified layer's faces their identity: seed(ctx, seeds, map_layer), with
+    # one `unify.Seed` (type, shapely geometry, priority) per cleaned polygon. A
+    # strategy without it cannot be unified into (docs/design/unification.md).
+    seed: Optional[Callable[["TopologyContext", Sequence, int], None]] = None
 
 
 # ---------------------------------------------------------------------------
@@ -94,9 +98,32 @@ def _install_search_strategy(ctx: "TopologyContext") -> None:
     )
 
 
+def _seed_search_strategy(ctx: "TopologyContext", seeds: Sequence, map_layer: int):
+    # Evidence for the search strategy is polygons: markers (priority > 0) or
+    # painted fills (priority 0).
+    import shapely
+
+    from .unify.load import insert_rows
+
+    insert_rows(
+        ctx,
+        "polygon",
+        (
+            dict(
+                type=s.type,
+                map_layer=map_layer,
+                priority=s.priority,
+                wkb=shapely.to_wkb(shapely.multipolygons([s.geometry])),
+            )
+            for s in seeds
+        ),
+    )
+
+
 SEARCH_STRATEGY = IdentityStrategy(
     identity_column="unit_id",
     install=_install_search_strategy,
+    seed=_seed_search_strategy,
 )
 
 
