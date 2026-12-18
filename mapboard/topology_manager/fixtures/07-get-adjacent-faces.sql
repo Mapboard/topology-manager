@@ -137,7 +137,7 @@ BEGIN
   CREATE TEMP TABLE IF NOT EXISTS _frontier      (face_id integer PRIMARY KEY);
   CREATE TEMP TABLE IF NOT EXISTS _frontier_next (face_id integer PRIMARY KEY);
   CREATE TEMP TABLE IF NOT EXISTS _jump_faces (
-    map_face integer PRIMARY KEY, topogeo_id integer, layer_id integer
+    map_face integer PRIMARY KEY, topogeo_id bigint, layer_id integer
   );
   TRUNCATE _component, _frontier, _frontier_next, _jump_faces;
   _face_layer_id := {topo_schema}.__map_face_layer_id();

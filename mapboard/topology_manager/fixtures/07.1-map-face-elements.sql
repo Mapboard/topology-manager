@@ -439,7 +439,7 @@ CREATE OR REPLACE FUNCTION {topo_schema}.__map_face_shed(
 )
 RETURNS integer[] AS $$
 DECLARE
-  _topo_id integer;
+  _topo_id bigint; -- topogeometry ids are bigint from PostGIS 3.6
   _layer_id integer;
   _geom geometry;
   _removed integer[];
@@ -598,7 +598,7 @@ DECLARE
   _geom geometry;
   _identity {topo_schema}.map_face.{face_identity_column}%TYPE;
   _survivor integer;
-  _topo_id integer;
+  _topo_id bigint; -- topogeometry ids are bigint from PostGIS 3.6
   _layer_id integer;
   _o record;
   _remaining integer[];

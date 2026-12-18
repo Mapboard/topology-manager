@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+- `update` reports lines the topology refuses. It returns a
+  `TopologyUpdateResult`: `lines_attempted` / `lines_failed` for this run (with
+  the error messages counted in `boundaries.errors`), and `lines_refused` /
+  `lines_total`, every line of a topological layer left out by an error, earlier
+  runs included. `update_contacts` returns a `BoundaryUpdateResult` instead of
+  an int, and `TopologyManager.update` / `.update_contacts` / `.update_faces`
+  return their results. With `reset`, the update now raises
+  `TopologyUpdateFailed` before the faces stage when more than
+  `max_failed_fraction` (default 10%) of the lines are refused, so the map faces
+  are kept instead of being discarded and rebuilt from a partial topology;
+  `max_failed_fraction=None` turns this off. `topo update` exits 1 when it stops.
+- PostGIS 3.6: topogeometry ids (`(topo).id`) are `bigint` there.
+  `__topogeom_edges` takes a `bigint` id (the old `(integer, integer)`
+  signature is dropped when the fixtures run), as do the `_topo_id` variables of
+  the map-face functions, so the fixtures, and `__edge_relation_dynamic` in a
+  restored dump, work on PostGIS 3.3 through 3.6.
+
 - Live updates (`commands/live_update.py`, `topo live-update`,
   `TopologyManager.live_update` / `.status` / `.lock`): the update run in short
   passes that can be windowed to an area, each reported as a `TopologyStatus`

@@ -49,8 +49,12 @@ class TopologyManager:
     # ------------------------------------------------------------------
 
     def update(self, **kwargs):
-        """Run a full topology update (contacts → faces → clean → composite)."""
-        update(self._ctx, **kwargs)
+        """Run a full topology update (contacts → faces → clean → composite).
+
+        Returns a `TopologyUpdateResult` (lines failed and refused, face stats);
+        raises `TopologyUpdateFailed` when a `reset` would rebuild the faces from
+        a topology missing too many lines (see `update`)."""
+        return update(self._ctx, **kwargs)
 
     def live_update(self, windows=(None,), **kwargs):
         """Bring the topology up to date in short, optionally windowed passes."""
@@ -65,12 +69,12 @@ class TopologyManager:
         return topology_lock(self._ctx, wait=wait)
 
     def update_contacts(self, **kwargs):
-        """Recalculate linework contacts."""
-        update_contacts(self._ctx, **kwargs)
+        """Recalculate linework contacts, returning a `BoundaryUpdateResult`."""
+        return update_contacts(self._ctx, **kwargs)
 
     def update_faces(self, **kwargs):
-        """Recalculate map faces."""
-        update_faces(self._ctx, **kwargs)
+        """Recalculate map faces, returning `FaceUpdateStats`."""
+        return update_faces(self._ctx, **kwargs)
 
     def clean_topology(self):
         """Remove empty topogeometries and unused primitives."""
