@@ -19,12 +19,15 @@ machinery is identical regardless of the topogeometry type.
 DROP VIEW IF EXISTS {topo_schema}.__edge_relation_dynamic;
 DROP VIEW IF EXISTS {topo_schema}.__edge_relation;
 DROP VIEW IF EXISTS {topo_schema}.__edge_relation_base;
+-- Topogeometry ids are bigint from PostGIS 3.6 (`(topo).id`), so the helper takes
+-- a bigint; drop the integer signature earlier versions of this fixture created.
+DROP FUNCTION IF EXISTS {topo_schema}.__topogeom_edges(integer, integer);
 
 /** Return the edge ids that constitute (edge-based) or bound (face-based) a
 topogeometry. Using UNION (not UNION ALL) deduplicates the face-based case,
 where a single edge can be reached via both its left and right face. */
 CREATE OR REPLACE FUNCTION {topo_schema}.__topogeom_edges(
-  _topogeo_id integer,
+  _topogeo_id bigint,
   _topolayer_id integer
 )
 RETURNS TABLE (edge_id integer) AS $$

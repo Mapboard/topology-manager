@@ -1,3 +1,5 @@
+from collections import Counter
+from dataclasses import dataclass, field
 from time import perf_counter
 
 from rich.progress import Progress
@@ -16,13 +18,52 @@ reset_errors = sql("procedures/reset-linework-errors")
 log = get_logger(__name__)
 
 
-def update_contacts(ctx: TopologyContext, fix_failed: bool = False) -> int:
-    """Update contacts, returning the number of lines processed."""
+@dataclass
+class BoundaryUpdateResult:
+    """What the boundaries stage did with the queued lines.
+
+    A line the topology refuses keeps its `topology_error` and is left out of the
+    topology (and so out of the faces) until it is retried with `fix_failed`.
+    """
+
+    # Queued lines this run tried to bring into the topology
+    attempted: int = 0
+    # Those the topology refused
+    failed: int = 0
+    # How many lines failed with each error message
+    errors: Counter = field(default_factory=Counter)
+
+    @property
+    def updated(self) -> int:
+        return self.attempted - self.failed
+
+    @property
+    def failed_fraction(self) -> float:
+        return self.failed / self.attempted if self.attempted else 0.0
+
+    def summary(self) -> str:
+        msg = f"{self.failed} of {self.attempted} lines failed to enter the topology"
+        if self.errors:
+            err, n = self.errors.most_common(1)[0]
+            msg += f" (most common error, {n} lines: {err})"
+        return msg
+
+
+def update_contacts(
+    ctx: TopologyContext, fix_failed: bool = False
+) -> BoundaryUpdateResult:
+    """Bring queued lines into the topology.
+
+    Returns how many lines were attempted and how many the topology refused.
+    """
     db = ctx.database
-    nlines = db.run_query(count).scalar()
+    result = BoundaryUpdateResult()
 
     if fix_failed:
         db.run_sql(reset_errors)
+
+    # Counted after resetting errors, so the progress bar covers retried lines
+    nlines = db.run_query(count).scalar()
 
     if nlines == 0:
         console.print("No boundaries to update")
@@ -30,9 +71,8 @@ def update_contacts(ctx: TopologyContext, fix_failed: bool = False) -> int:
     res = db.run_query(get_contacts).all()
     remaining = len(res)
     if remaining == 0:
-        return 0
+        return result
 
-    total_updated = 0
     with Progress() as progress:
         bar = progress.add_task("Updating lines", total=nlines)
         nops = 0
@@ -50,12 +90,17 @@ def update_contacts(ctx: TopologyContext, fix_failed: bool = False) -> int:
             nrows = len(rows)
             for row in rows:
                 if row.err is not None:
+                    result.failed += 1
+                    result.errors[row.err] += 1
                     progress.console.print(
                         f"[dim]{row.id}[/dim]: [error]{row.err}[/error]"
                     )
             progress.update(bar, advance=nrows)
+            if nrows == 0:
+                # Nothing left that matches the queue (e.g. lines changed meanwhile)
+                break
             remaining -= nrows
-            total_updated += nrows
+            result.attempted += nrows
             duration = t1 - t0
             log.info("Updated %s lines in %.2f seconds", nrows, duration)
             # Dynamically adjust batch size
@@ -72,4 +117,8 @@ def update_contacts(ctx: TopologyContext, fix_failed: bool = False) -> int:
 
     # Face-based boundaries defer their edge-relation cache maintenance
     rebuild_dirty_edge_relations(ctx)
-    return total_updated
+
+    if result.failed > 0:
+        log.warning(result.summary())
+        console.print(result.summary(), style="error")
+    return result

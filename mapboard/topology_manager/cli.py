@@ -2,11 +2,11 @@ from typing import Optional
 
 from macrostrat.database import Database
 from rich.prompt import Confirm
-from typer import Option, Typer
+from typer import Exit, Option, Typer
 
 from .commands import create_tables, clean_topology, update_contacts, update_faces
 from .commands.edge_relations import rebuild_edge_relations
-from .commands.update_topology import update
+from .commands.update_topology import TopologyUpdateFailed, update
 from .watcher import start_watcher
 from .config import FaceUpdateMode, get_database, sql, create_context, get_context
 from .utilities import console
@@ -64,13 +64,17 @@ def _update(
         face_update_mode=face_update_mode,
     )
 
-    update(
-        ctx,
-        reset=reset,
-        fill_holes=fill_holes,
-        fix_failed=fix_failed,
-        **kwargs,
-    )
+    try:
+        update(
+            ctx,
+            reset=reset,
+            fill_holes=fill_holes,
+            fix_failed=fix_failed,
+            **kwargs,
+        )
+    except TopologyUpdateFailed:
+        # The reason has been printed
+        raise Exit(1)
 
     if watch:
         start_watcher(**kwargs)
