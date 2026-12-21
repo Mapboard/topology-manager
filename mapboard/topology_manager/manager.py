@@ -64,6 +64,13 @@ class TopologyManager:
         """Context manager holding the topology for one writer."""
         return topology_lock(self._ctx, wait=wait)
 
+    def unify(self, source_layer, target_layer, **kwargs):
+        """Build a topological layer from a layer of polygons and typed lines
+        (see `commands.unify.unify`). Needs `mapboard.topology-manager[unify]`."""
+        from .commands.unify import unify
+
+        return unify(self._ctx, source_layer, target_layer, **kwargs)
+
     def update_contacts(self, **kwargs):
         """Recalculate linework contacts."""
         update_contacts(self._ctx, **kwargs)

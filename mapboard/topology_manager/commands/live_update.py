@@ -186,6 +186,7 @@ class LiveUpdater:
         self.notify = notify
         self.chunk = chunk
         self._totals: dict = {}
+        self._faces_settled = False
         self._timings: dict[str, float] = {}
 
     # -- queue ------------------------------------------------------------------
@@ -284,6 +285,7 @@ class LiveUpdater:
         stats = self._update_faces(window)
         self._time("faces", t0)
         if stats is not None:
+            self._faces_settled = True
             self._totals["faces_created"] += stats.created
             self._totals["faces_updated"] += stats.updated
             self._totals["faces_deleted"] += stats.deleted
@@ -318,6 +320,9 @@ class LiveUpdater:
             faces_deleted=0,
         )
         self._timings = {}
+        # Whether any pass settled dirty faces, even with nothing to show for it:
+        # a deleted line dirties its faces and queues no line.
+        self._faces_settled = False
         window = windows[0] if windows else None
         try:
             for window in windows:
@@ -349,7 +354,9 @@ class LiveUpdater:
                 if self._update_faces(None) is not None:
                     self._time("faces", t0)
 
-            if composite_layers and (changed or self._totals["faces_updated"] > 0):
+            # Composites are derived from their sources' faces and lines, so any
+            # change to those leaves them stale
+            if composite_layers and (changed or self._faces_settled):
                 self._report("composites", window)
                 t0 = perf_counter()
                 update_composite_layers(self.ctx)

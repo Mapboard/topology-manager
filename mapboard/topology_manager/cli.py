@@ -102,6 +102,39 @@ def _live_update(
     live_update(ctx, windows, on_status=report, composite_layers=composite_layers)
 
 
+@app.command(name="unify")
+def _unify(
+    source: str = Option(..., help="Map layer (id or name) holding the polygons"),
+    target: str = Option(..., help="Topological map layer to build"),
+    lines: Optional[str] = Option(None, help="Map layer holding the typed lines"),
+    gap_width: Optional[float] = Option(
+        None, help="Merge enclosed gaps narrower than this (default 10 × tolerance)"
+    ),
+    conflation_tolerance: float = Option(
+        0.0, help="How far a typed line may be from a boundary it replaces"
+    ),
+    seed: str = Option("marker", help="'marker' or 'painted'"),
+    replace: bool = Option(False, help="Clear the target layer first"),
+    dry_run: bool = Option(False, help="Report without writing anything"),
+):
+    """Unify polygons and typed lines into a topological, editable layer"""
+    from .commands.unify import print_report, unify
+    from .unify import UnifyOptions
+
+    ctx = get_context()
+    options = UnifyOptions(
+        tolerance=ctx.tolerance,
+        gap_width=gap_width,
+        conflation_tolerance=conflation_tolerance,
+        seed=seed,
+    )
+    report = unify(
+        ctx, source, target, lines_layer=lines, options=options,
+        replace=replace, dry_run=dry_run,
+    )
+    print_report(report)
+
+
 @app.command(name="update-contacts")
 def _update_contacts(fix_failed: bool = False):
     """Update contacts"""

@@ -32,12 +32,18 @@ dependencies = [
 [project.scripts]
 topo = "mapboard.topology_manager.cli:app"
 
+[project.optional-dependencies]
+# Unification (`topo unify`): coverage cleaning needs GEOS 3.14, which shapely 2.2's
+# wheels bundle and which requires Python 3.11.
+unify = ["shapely>=2.2,<3; python_version >= '3.11'"]
+
 [dependency-groups]
 dev = [
     "isort>=5.13.2,<9",
     "black>=24.3.0,<27",
     "pytest>=8.1.1,<10",
     "shapely>=2.1.2,<3",
+    "shapely>=2.2,<3; python_version >= '3.11'",
 ]
 
 [tool.uv]
