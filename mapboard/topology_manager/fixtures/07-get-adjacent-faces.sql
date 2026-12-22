@@ -54,16 +54,16 @@ CREATE OR REPLACE FUNCTION {topo_schema}.layers_are_joinable(
 RETURNS boolean
 AS $$
 DECLARE
-  boundary_layers_with_parents integer[];
+  constraining integer[];
 BEGIN
-  boundary_layers_with_parents := array(
-    SELECT DISTINCT ON (id) {topo_schema}.parent_map_layers(lyr.id) AS id
+  constraining := array(
+    SELECT DISTINCT ON (id) {topo_schema}.constraining_layers(lyr.id) AS id
     FROM unnest(boundary_layers) AS lyr(id)
   );
 
-  RETURN NOT (edge_layers && boundary_layers_with_parents)
+  RETURN NOT (edge_layers && constraining)
       OR array_length(edge_layers, 1) = 0
-      OR array_length(boundary_layers_with_parents, 1) = 0;
+      OR array_length(constraining, 1) = 0;
 END;
 $$ LANGUAGE plpgsql;
 
@@ -114,48 +114,91 @@ $$ LANGUAGE SQL STABLE;
 face. Unlike joinable_face_edges (which builds the whole layer's adjacency up
 front), this touches only edges incident to faces already reached, so its cost is
 proportional to the component, not the layer — the right shape for incremental,
-dirty-face-driven updates where the caller loops one component at a time.
-Settled map faces reached by the walk are absorbed whole (see the loop). Returns
+dirty-face-driven updates where the caller loops one component at a time. Returns
 the component's primitive faces and the existing map_faces they replace.
 Membership is held in indexed temp tables so large components stay efficient. */
+-- Earlier revisions had no `_use_identity_cache` argument; drop that signature so
+-- a two- or three-argument call is unambiguous on a re-provisioned database.
+/** Fill the session's `_layer_identity` cache for one layer.
+
+  `faces_are_joinable` is evaluated per candidate edge, so without this each face's
+  identity is re-resolved once per incident edge -- around six times over in a
+  planar graph, and twice that because a walk reaches each edge from both ends.
+  Resolving the whole layer set-wise costs about as much as a few hundred
+  individual lookups.
+
+  Only strategies that opt in have `resolve_layer_identity` ({bulk_identity});
+  for the rest this is a no-op returning -1, and callers keep the per-edge path.
+  `search` wants that anyway -- its `faces_are_joinable` is a no-op, so there is
+  nothing to cache.
+
+  Identity is invariant while faces are persisted: it resolves from `map_area` and
+  `map_priority`, never from `map_face`. That is the same invariant checkpointing
+  relies on, so one fill serves a whole layer's worth of components. Returns the
+  number of faces cached.
+
+  The table is session-scoped, deliberately without ON COMMIT DROP, because the
+  callers commit between components. */
+CREATE OR REPLACE FUNCTION {topo_schema}.prepare_layer_identity(_map_layer integer)
+RETURNS integer AS $$
+DECLARE
+  _n integer;
+BEGIN
+  CREATE TEMP TABLE IF NOT EXISTS _layer_identity (
+    face_id integer PRIMARY KEY,
+    identity text
+  );
+  IF NOT {bulk_identity} THEN
+    RETURN -1;
+  END IF;
+  TRUNCATE _layer_identity;
+  INSERT INTO _layer_identity (face_id, identity)
+  SELECT face_id, identity FROM {topo_schema}.resolve_layer_identity(_map_layer);
+  GET DIAGNOSTICS _n = ROW_COUNT;
+  ANALYZE _layer_identity;
+  RETURN _n;
+END;
+$$ LANGUAGE plpgsql;
+
+
+DROP FUNCTION IF EXISTS {topo_schema}.dissolve_component(integer, integer, integer[]);
 CREATE OR REPLACE FUNCTION {topo_schema}.dissolve_component(
   _seed integer,
   _map_layer integer,
-  _barrier_layers integer[] DEFAULT ARRAY[]::integer[]
+  _barrier_layers integer[] DEFAULT ARRAY[]::integer[],
+  -- Read joinability from `_layer_identity` rather than calling
+  -- `faces_are_joinable` per edge. Only set this when the caller has filled the
+  -- cache for this layer via `prepare_layer_identity`: an unfilled cache reads as
+  -- all-NULL identities, which makes everything joinable.
+  _use_identity_cache boolean DEFAULT false
 )
 RETURNS TABLE (faces integer[], existing_map_faces integer[], niter integer, map_layer integer)
 AS $$
 DECLARE
-  _added integer;
+  _component integer[] := ARRAY[_seed];
+  _frontier integer[] := ARRAY[_seed];
   _niter integer := 0;
-  _boundary_layers_with_parents integer[];
+  _constraining integer[];
   _face_layer_id integer;
 BEGIN
-  -- Session-scoped scratch sets, reused across calls (the caller commits per
-  -- component, so deliberately no ON COMMIT DROP).
-  CREATE TEMP TABLE IF NOT EXISTS _component     (face_id integer PRIMARY KEY);
-  CREATE TEMP TABLE IF NOT EXISTS _frontier      (face_id integer PRIMARY KEY);
-  CREATE TEMP TABLE IF NOT EXISTS _frontier_next (face_id integer PRIMARY KEY);
-  CREATE TEMP TABLE IF NOT EXISTS _jump_faces (
-    map_face integer PRIMARY KEY, topogeo_id integer, layer_id integer
+  -- Populated per layer by `dissolve_groups` / `update_dirty_faces`; created
+  -- here so the frontier query plans whether or not the cache is in use.
+  CREATE TEMP TABLE IF NOT EXISTS _layer_identity (
+    face_id integer PRIMARY KEY,
+    identity text
   );
-  TRUNCATE _component, _frontier, _frontier_next, _jump_faces;
   _face_layer_id := {topo_schema}.__map_face_layer_id();
-
-  INSERT INTO _component VALUES (_seed);
-  INSERT INTO _frontier  VALUES (_seed);
-  _boundary_layers_with_parents := array(
+  _constraining := array(
     SELECT DISTINCT p.id
     FROM unnest(ARRAY[_map_layer]::integer[] || _barrier_layers) AS lyr(id)
-    CROSS JOIN LATERAL {topo_schema}.parent_map_layers(lyr.id) AS p(id)
+    CROSS JOIN LATERAL {topo_schema}.constraining_layers(lyr.id) AS p(id)
   );
 
   LOOP
     -- Newly-reached joinable neighbors of the current frontier. The joins to
-    -- _frontier drive index scans on edge_data.left_face/right_face; the
-    -- anti-join against _component (PK) keeps us from revisiting.
-    TRUNCATE _frontier_next;
-    INSERT INTO _frontier_next (face_id)
+    -- the frontier drive index scans on edge_data.left_face/right_face; the
+    -- anti-join against the component keeps us from revisiting.
+    _frontier := array(
     SELECT DISTINCT j.opp_face
     FROM (
       SELECT
@@ -166,99 +209,147 @@ BEGIN
       FROM (
         SELECT e.edge_id, e.left_face, e.right_face, e.right_face AS opp_face
         FROM {topo_schema}.edge_data e
-        JOIN _frontier f ON e.left_face = f.face_id
+        JOIN unnest(_frontier) f(face_id) ON e.left_face = f.face_id
         WHERE e.left_face <> e.right_face
         UNION ALL
         SELECT e.edge_id, e.left_face, e.right_face, e.left_face AS opp_face
         FROM {topo_schema}.edge_data e
-        JOIN _frontier f ON e.right_face = f.face_id
+        JOIN unnest(_frontier) f(face_id) ON e.right_face = f.face_id
         WHERE e.left_face <> e.right_face
       ) fe
-      LEFT JOIN _component c ON c.face_id = fe.opp_face
+      LEFT JOIN unnest(_component) c(face_id) ON c.face_id = fe.opp_face
       LEFT JOIN {topo_schema}.__edge_relation er ON er.edge_id = fe.edge_id
       WHERE c.face_id IS NULL
       GROUP BY fe.edge_id, fe.left_face, fe.right_face, fe.opp_face
     ) j
+    LEFT JOIN _layer_identity il ON _use_identity_cache AND il.face_id = j.left_face
+    LEFT JOIN _layer_identity ir ON _use_identity_cache AND ir.face_id = j.right_face
     WHERE (
-            NOT (j.edge_layers && _boundary_layers_with_parents)
+            NOT (j.edge_layers && _constraining)
          OR array_length(j.edge_layers, 1) = 0
-         OR array_length(_boundary_layers_with_parents, 1) = 0
+         OR array_length(_constraining, 1) = 0
           )
-       OR {topo_schema}.faces_are_joinable(j.left_face, j.right_face, _map_layer);
+       OR CASE
+            WHEN _use_identity_cache
+              THEN il.identity IS NOT DISTINCT FROM ir.identity
+            ELSE {topo_schema}.faces_are_joinable(
+                   j.left_face, j.right_face, _map_layer)
+          END
+    );
+    EXIT WHEN cardinality(_frontier) = 0;
 
-    GET DIAGNOSTICS _added = ROW_COUNT;
-    EXIT WHEN _added = 0;
-
-    INSERT INTO _component (face_id) SELECT face_id FROM _frontier_next;
-
-    -- Short-circuit: a newly reached primitive that belongs to a *settled* map
-    -- face of this layer (none of whose primitives is dirty) brings the whole
-    -- face along. Such a face is a connected joinable set — nothing inside it
-    -- has changed since it was persisted — so walking it primitive by primitive
-    -- would only rediscover its membership. Its primitives join the frontier so
-    -- the walk continues from the face's boundary. Staged in small steps, driven
-    -- from the (analyzed) frontier, so the common case — no map face reached —
-    -- costs one indexed probe per frontier primitive.
-    ANALYZE _frontier_next;
-    TRUNCATE _jump_faces;
-    INSERT INTO _jump_faces (map_face, topogeo_id, layer_id)
-    SELECT DISTINCT mf.id, (mf.topo).id, (mf.topo).layer_id
-    FROM _frontier_next fn
-    JOIN {topo_schema}.relation r
-      ON r.element_id = fn.face_id
-     AND r.element_type = 3
-     AND r.layer_id = _face_layer_id
-    JOIN {topo_schema}.map_face mf
-      ON (mf.topo).id = r.topogeo_id
-     AND (mf.topo).layer_id = r.layer_id
-    WHERE mf.map_layer = _map_layer
-      AND mf.source_id IS NULL;
-    GET DIAGNOSTICS _added = ROW_COUNT;
-
-    IF _added > 0 THEN
-      -- A face with any dirty primitive may be mid-change: walk it normally.
-      DELETE FROM _jump_faces jf
-      WHERE EXISTS (
-        SELECT 1
-        FROM {topo_schema}.relation r3
-        JOIN {topo_schema}.dirty_face df
-          ON df.id = r3.element_id AND df.map_layer = _map_layer
-        WHERE r3.topogeo_id = jf.topogeo_id
-          AND r3.layer_id = jf.layer_id
-          AND r3.element_type = 3
-      );
-
-      INSERT INTO _frontier_next (face_id)
-      SELECT r2.element_id
-      FROM _jump_faces jf
-      JOIN {topo_schema}.relation r2
-        ON r2.topogeo_id = jf.topogeo_id
-       AND r2.layer_id = jf.layer_id
-       AND r2.element_type = 3
-      ON CONFLICT DO NOTHING;
-      INSERT INTO _component (face_id) SELECT face_id FROM _frontier_next ON CONFLICT DO NOTHING;
-    END IF;
-
-    TRUNCATE _frontier;
-    INSERT INTO _frontier (face_id) SELECT face_id FROM _frontier_next;
-
+    _component := _component || _frontier;
     _niter := _niter + 1;
   END LOOP;
 
   RETURN QUERY
   SELECT
-    (SELECT array_agg(face_id) FROM _component) faces,
+    _component faces,
     coalesce((
+      -- Driven from the component, with the map_face topogeometry layer pinned:
+      -- a face's `relation` rows span every layer (its map areas, its parts, its
+      -- map_face in each layer), and all but one layer's worth are probed for
+      -- nothing.
       SELECT array_agg(DISTINCT f.id)
-      FROM {topo_schema}.map_face f
+      FROM unnest(_component) c(face_id)
       JOIN {topo_schema}.relation r
-        ON (f.topo).id = r.topogeo_id AND r.layer_id = (f.topo).layer_id
-      WHERE r.element_id IN (SELECT face_id FROM _component)
-        AND r.element_type = 3
-        AND f.map_layer = _map_layer
+        ON r.element_id = c.face_id
+       AND r.element_type = 3
+       AND r.layer_id = _face_layer_id
+      JOIN {topo_schema}.map_face f
+        ON (f.topo).id = r.topogeo_id
+       AND (f.topo).layer_id = r.layer_id
+      WHERE f.map_layer = _map_layer
     ), ARRAY[]::integer[]) existing_map_faces,
     _niter niter,
     _map_layer map_layer;
+END;
+$$ LANGUAGE plpgsql
+-- Plan each step with the arrays' actual sizes. A cached generic plan guesses
+-- them, which seq-scans `edge_data` for a small frontier.
+SET plan_cache_mode = force_custom_plan;
+
+
+/** Dissolve every dirty face in a layer, one component at a time, server-side.
+
+  The same expansion `dissolve_component` performs -- this only moves the *loop*
+  into the database. That matters because the caller was making one round trip per
+  dirty face, and dirty sets run to tens of thousands: a third of a real topology's
+  faces or more after a bulk update. Round-tripping each one left the database idle
+  waiting on the client for a third of its time.
+
+  Deliberately not whole-layer label propagation over `joinable_face_edges`, which
+  would converge in as many iterations as the graph is wide -- a component spanning
+  a continent is thousands of hops. Per-component BFS stays proportional to the
+  component.
+
+  `_max_groups` bounds how many components one call returns, so the caller can
+  still persist and checkpoint in batches. Persisting unmarks those faces, so the
+  next call simply sees a smaller dirty set. NULL means "all of them".
+*/
+CREATE OR REPLACE FUNCTION {topo_schema}.dissolve_groups(
+  _map_layer integer,
+  _barrier_layers integer[] DEFAULT ARRAY[]::integer[],
+  _max_groups integer DEFAULT NULL
+)
+RETURNS TABLE (faces integer[], existing_map_faces integer[], niter integer, map_layer integer)
+AS $$
+DECLARE
+  _seed integer;
+  _groups integer := 0;
+  _r record;
+  _cached boolean := {bulk_identity};
+BEGIN
+  -- Faces already claimed by a component returned from *this* call.
+  CREATE TEMP TABLE IF NOT EXISTS _claimed (face_id integer PRIMARY KEY);
+  TRUNCATE _claimed;
+
+  /* Resolve every face's identity for this layer once.
+
+     `faces_are_joinable` is evaluated per candidate edge, so without this each
+     face's identity is re-resolved once per incident edge -- around six times
+     over in a planar graph, and twice that because BFS reaches each edge from
+     both ends. Where the strategy offers a set-oriented form, the whole layer
+     costs about as much as a few hundred individual lookups.
+
+     Only strategies that opt in have `resolve_layer_identity`; the rest keep the
+     per-edge path, which is what `search` wants anyway -- its `faces_are_joinable`
+     is a no-op, so there is nothing to cache. */
+  CREATE TEMP TABLE IF NOT EXISTS _layer_identity (
+    face_id integer PRIMARY KEY,
+    identity text
+  );
+  IF _cached THEN
+    PERFORM {topo_schema}.prepare_layer_identity(_map_layer);
+  END IF;
+
+  FOR _seed IN
+    SELECT d.id
+    FROM {topo_schema}.dirty_face d
+    WHERE d.map_layer = _map_layer
+    ORDER BY d.id
+  LOOP
+    EXIT WHEN _max_groups IS NOT NULL AND _groups >= _max_groups;
+    -- Another seed already pulled this face into its component.
+    CONTINUE WHEN EXISTS (
+      SELECT 1 FROM _claimed c WHERE c.face_id = _seed
+    );
+
+    SELECT * INTO _r
+    FROM {topo_schema}.dissolve_component(
+      _seed, _map_layer, _barrier_layers, _cached);
+
+    INSERT INTO _claimed (face_id)
+    SELECT unnest(_r.faces)
+    ON CONFLICT DO NOTHING;
+
+    faces := _r.faces;
+    existing_map_faces := _r.existing_map_faces;
+    niter := _r.niter;
+    map_layer := _map_layer;
+    _groups := _groups + 1;
+    RETURN NEXT;
+  END LOOP;
 END;
 $$ LANGUAGE plpgsql;
 
