@@ -9,6 +9,10 @@
 anything a `move`-mode shed re-marks (one primitive per shed face) is simply
 picked up by the next `dissolve_groups` call. `ServerSideFaceUpdateLoop` runs
 the same loop entirely in PL/pgSQL, one call per chunk.
+
+With `seeds_only` the Python loop settles the seeds it was given and whatever
+they re-mark, and leaves the layer's other dirty faces queued (a windowed live
+update).
 """
 
 from collections import defaultdict
@@ -62,11 +66,11 @@ class FaceUpdateLoop:
         self,
         seeds: Iterable[DirtyFace],
         *,
-        reshaped: Optional[Iterable[DirtyFace]] = None,
+        seeds_only: bool = False,
     ) -> FaceUpdateStats:
-        """Settle `seeds`. `reshaped` names every primitive whose shape may have
-        changed when the seeds are only part of the dirty set (a windowed
-        update); it defaults to the seeds."""
+        """Settle the dirty faces of every layer `seeds` names. With `seeds_only`,
+        settle only the components reached from `seeds`, and the primitives those
+        re-mark, leaving the layers' other dirty faces in `dirty_face`."""
         seeds = list(seeds)
         stats = self.persister.stats
         stats.seeds = len(seeds)
@@ -76,7 +80,7 @@ class FaceUpdateLoop:
             layer_start[seed.map_layer] += 1
 
         t0 = perf_counter()
-        self.persister.begin_run(seeds if reshaped is None else list(reshaped))
+        self.persister.begin_run(seeds)
         try:
             with Progress(disable=not self.progress) as progress:
                 total = len(seeds)
@@ -85,18 +89,39 @@ class FaceUpdateLoop:
                 for layer in layers:
                     layer_done = 0
                     remaining = _n_dirty(self.db, layer)
-                    while remaining > 0:
+                    # The primitives still to settle when only the seeds are
+                    # wanted; None takes whatever the layer has dirty.
+                    pending: Optional[set[int]] = None
+                    if seeds_only:
+                        pending = {s.id for s in seeds if s.map_layer == layer}
+                    while remaining > 0 and (pending is None or pending):
                         groups = dissolve_layer_groups(
-                            self.db, layer, max_groups=self.batch_size
+                            self.db,
+                            layer,
+                            max_groups=self.batch_size,
+                            seeds=pending,
                         )
                         if not groups:
-                            log.warning(
-                                "No components for %d dirty faces in layer %s; moving on",
-                                remaining,
-                                layer,
-                            )
+                            # With `seeds_only` this is how the loop ends: the
+                            # seeds left were settled as part of another's
+                            # component, or were never dirty.
+                            if pending is None:
+                                log.warning(
+                                    "No components for %d dirty faces in layer %s; moving on",
+                                    remaining,
+                                    layer,
+                                )
                             break
-                        self.persister.persist(groups)
+                        reseeds = self.persister.persist(groups)
+                        if pending is not None:
+                            for group in groups:
+                                pending.difference_update(group.dissolved_faces)
+                            # What a shed re-marked is this run's doing, wherever
+                            # it lies: left queued, a face that lost primitives
+                            # would keep its old shape.
+                            pending.update(
+                                r.id for r in reseeds if r.map_layer == layer
+                            )
                         # Nothing above has committed. `run_query` does not (its
                         # commit sits after a yield the caller never resumes); only
                         # `unmark_dirty`, which happens to use `run_sql`, does. That

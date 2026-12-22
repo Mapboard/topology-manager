@@ -7,6 +7,7 @@ so a component can be computed before, and persisted independently of, any other
 """
 
 from time import perf_counter
+from typing import Iterable
 
 from macrostrat.database import Database
 from macrostrat.utils import get_logger
@@ -80,15 +81,28 @@ def dissolve_component(
 
 
 def dissolve_layer_groups(
-    db: Database, map_layer: int, *, max_groups: int | None = None
+    db: Database,
+    map_layer: int,
+    *,
+    max_groups: int | None = None,
+    seeds: Iterable[int] | None = None,
 ) -> list[FaceUpdateResult]:
     """Dissolve up to `max_groups` of a layer's dirty components in one round trip
     (server-side `dissolve_groups`). The loop itself uses `dissolve_component`
     per seed, or `update_dirty_faces` with the `plpgsql` engine; this is the
-    batch form for callers that want the components without persisting them."""
+    batch form for callers that want the components without persisting them.
+
+    `seeds` limits it to the components reached from those dirty primitives;
+    None takes every dirty primitive of the layer."""
     rows = db.run_query(
-        "SELECT * FROM {topo_schema}.dissolve_groups(:map_layer, :barriers, :max_groups)",
-        dict(map_layer=map_layer, barriers=[], max_groups=max_groups),
+        "SELECT * FROM {topo_schema}.dissolve_groups("
+        ":map_layer, :barriers, :max_groups, :seeds)",
+        dict(
+            map_layer=map_layer,
+            barriers=[],
+            max_groups=max_groups,
+            seeds=None if seeds is None else sorted(set(seeds)),
+        ),
     ).all()
     return [
         FaceUpdateResult(

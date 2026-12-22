@@ -86,6 +86,48 @@ class TestLiveUpdate:
         assert status.queued_lines == 1
 
 
+class TestWindowedFaces:
+    """A window holds for faces as it does for lines: dirty faces outside it wait."""
+
+    HERE = (995, 995, 1005, 1005)
+
+    def test_dirty_faces_outside_the_window_wait(self, mgr, db):
+        layer = create_map_layer(db, "live-windowed")
+        add_linework_type_to_layer(db, layer, "bedrock")
+        db.session.commit()
+        insert_line(db, square(2, (1000, 1000)), type="bedrock", map_layer=layer)
+        insert_line(db, square(2, (2000, 2000)), type="bedrock", map_layer=layer)
+        divider = insert_line(
+            db, ((1999, 2000), (2001, 2000)), type="bedrock", map_layer=layer
+        )
+        assert live_update(mgr.ctx, notify=False).up_to_date
+        assert n_faces(db, map_layer=layer) == 3
+
+        # Deleting a line queues no line, only the faces beside it. An inner
+        # line, since the universal face belongs to every window. The split is
+        # the edit in view.
+        db.run_sql(
+            "DELETE FROM {data_schema}.linework WHERE id = :id", dict(id=divider)
+        )
+        insert_line(db, ((999, 1000), (1001, 1000)), type="bedrock", map_layer=layer)
+        db.session.commit()
+
+        status = live_update(mgr.ctx, [self.HERE], notify=False)
+        assert status.state == "idle"
+        assert status.lines_added == 1
+        # The near square is split; the far halves are stale and still queued
+        assert n_faces(db, map_layer=layer) == 4
+        assert status.dirty_faces > 0
+        assert not status.up_to_date
+
+    def test_the_rest_follows(self, mgr, db):
+        layer = map_layer_id(db, "live-windowed")
+        status = live_update(mgr.ctx, notify=False)
+        assert status.up_to_date
+        assert n_faces(db, map_layer=layer) == 3
+        assert unfaced_primitives(db, layer) == []
+
+
 class TestLiveCompositeLayers:
     """A live update with `composite_layers` keeps composites in step with their
     sources, including after an edit that only dirties faces."""

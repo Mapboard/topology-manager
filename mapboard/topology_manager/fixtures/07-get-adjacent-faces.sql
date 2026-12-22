@@ -286,11 +286,19 @@ SET plan_cache_mode = force_custom_plan;
   `_max_groups` bounds how many components one call returns, so the caller can
   still persist and checkpoint in batches. Persisting unmarks those faces, so the
   next call simply sees a smaller dirty set. NULL means "all of them".
+
+  `_seeds` limits the walk to components reached from those dirty faces, leaving
+  the layer's other dirty faces queued: a windowed (live) update settles the area
+  in view and not the backlog elsewhere. NULL means every dirty face.
 */
+-- Earlier revisions had no `_seeds` argument; drop that signature so a
+-- three-argument call is unambiguous on a re-provisioned database.
+DROP FUNCTION IF EXISTS {topo_schema}.dissolve_groups(integer, integer[], integer);
 CREATE OR REPLACE FUNCTION {topo_schema}.dissolve_groups(
   _map_layer integer,
   _barrier_layers integer[] DEFAULT ARRAY[]::integer[],
-  _max_groups integer DEFAULT NULL
+  _max_groups integer DEFAULT NULL,
+  _seeds integer[] DEFAULT NULL
 )
 RETURNS TABLE (faces integer[], existing_map_faces integer[], niter integer, map_layer integer)
 AS $$
@@ -327,6 +335,7 @@ BEGIN
     SELECT d.id
     FROM {topo_schema}.dirty_face d
     WHERE d.map_layer = _map_layer
+      AND (_seeds IS NULL OR d.id = ANY(_seeds))
     ORDER BY d.id
   LOOP
     EXIT WHEN _max_groups IS NOT NULL AND _groups >= _max_groups;

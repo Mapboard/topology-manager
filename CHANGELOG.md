@@ -10,8 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `TopologyManager.live_update` / `.status` / `.lock`): the update run in short
   passes that can be windowed to an area, each reported as a `TopologyStatus`
   (also sent on the `topology_status` channel). `topology_lock` is an advisory
-  lock for one writer per topology. `FaceUpdateLoop.run` takes `reshaped`, the
-  full dirty set when its seeds are only part of it.
+  lock for one writer per topology. A windowed pass keeps to its window's
+  faces: `FaceUpdateLoop.run(seeds, seeds_only=True)` and `dissolve_groups(...,
+  _seeds)` settle the components reached from the seeds and leave the layer's
+  other dirty faces queued, also after the closing clean.
 - Fixed: linework notifications carried no envelope (`ST_Union` with a null).
 
 - `search` identity: a face's unit is now weighted by the area each polygon

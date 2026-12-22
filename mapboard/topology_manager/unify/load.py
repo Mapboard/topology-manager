@@ -88,7 +88,8 @@ def read_lines(ctx: TopologyContext, map_layer: int) -> list[SourceLine]:
 def layer_info(ctx: TopologyContext, map_layer: int):
     return ctx.database.run_query(
         """
-        SELECT id, name, topological, composited_from,
+        SELECT id, name, topological,
+          {data_schema}.composite_layer_members(ml.id) composited_from,
           (SELECT count(*) FROM {data_schema}.linework WHERE map_layer = ml.id) n_lines,
           (SELECT count(*) FROM {data_schema}.polygon WHERE map_layer = ml.id) n_polygons
         FROM {data_schema}.map_layer ml
