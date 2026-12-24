@@ -15,6 +15,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   _seeds)` settle the components reached from the seeds and leave the layer's
   other dirty faces queued, also after the closing clean.
 - Fixed: linework notifications carried no envelope (`ST_Union` with a null).
+- Fixed: a composite layer now allows the line types of its sources' parent layers,
+  whose lines it carries, as well as its sources' own. An update used to fail on the
+  linework foreign key when a parent held a type no source allowed.
 
 - `search` identity: a face's unit is now weighted by the area each polygon
   *shares* with the face, not only by polygons wholly inside it, so a polygon a
