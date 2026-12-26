@@ -32,24 +32,28 @@ def listen_notify(engine, channel: str, timeout: float = 2.0):
     """Listens for a NOTIFY on the given channel."""
     # Connect to the database and set isolation level to autocommit
     with engine.connect() as sa_conn:
-        pooled_conn = sa_conn.connection
-        conn = getattr(pooled_conn, "driver_connection", pooled_conn)
-        conn.autocommit = True
-        with conn.cursor() as cur:
-            cur.execute(f"LISTEN {channel};")
+        try:
+            pooled_conn = sa_conn.connection
+            conn = getattr(pooled_conn, "driver_connection", pooled_conn)
+            conn.autocommit = True
+            with conn.cursor() as cur:
+                cur.execute(f"LISTEN {channel};")
 
-        log.info("Listening for notifications on channel: %s", channel)
+            log.info("Listening for notifications on channel: %s", channel)
 
-        deadline = time.monotonic() + timeout
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return None
-            notification = next(conn.notifies(timeout=remaining, stop_after=1), None)
-            if notification is None:
-                return None
-            if notification.channel == channel:
-                return notification
+            deadline = time.monotonic() + timeout
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                notification = next(conn.notifies(timeout=remaining, stop_after=1), None)
+                if notification is None:
+                    return None
+                if notification.channel == channel:
+                    return notification
+        finally:
+            # Not returned to the pool, listening and in autocommit mode
+            sa_conn.invalidate()
 
 
 def test_listen_notify_psycopg(empty_db):

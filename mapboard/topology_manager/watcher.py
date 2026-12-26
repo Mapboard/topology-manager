@@ -77,4 +77,6 @@ def start_watcher(ctx=None, **kwargs):
     try:
         loop.run_forever()
     finally:
+        # Not returned to the pool, listening and in autocommit mode
+        sa_conn.invalidate()
         sa_conn.close()

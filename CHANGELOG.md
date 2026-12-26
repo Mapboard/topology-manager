@@ -18,6 +18,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Fixed: a composite layer now allows the line types of its sources' parent layers,
   whose lines it carries, as well as its sources' own. An update used to fail on the
   linework foreign key when a parent held a type no source allowed.
+- Composite layers are derived by the rule of the SpatiaLite engines
+  (`procedures/composite-layers/`): each face primitive belongs to the topmost member
+  with a named face there, and a line is covered where both its sides belong to layers
+  above its own. Every update compares the whole composite with its members and writes
+  only the rows that differ, so a composite follows any edit (an upper unit erased or
+  renamed, a line reshaped, members reordered or removed) and one left stale by an
+  earlier version repairs itself. Rows that needn't change keep their ids.
+  `update_composite_layer` returns what it wrote (`CompositeUpdate`), and runs no
+  statement that would write nothing, since the triggers announce those too. No fixture
+  changed, so canvases need no migration.
+- A composite's lines are announced on the `events` channel when an update writes any
+  (`announce_lines`), as the linework trigger, which passes composites over, would say it,
+  with `composite` true.
+- Fixed: the watcher returned its connection to the pool in autocommit mode.
 
 - `search` identity: a face's unit is now weighted by the area each polygon
   *shares* with the face, not only by polygons wholly inside it, so a polygon a
