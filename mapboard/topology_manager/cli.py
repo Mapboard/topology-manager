@@ -5,6 +5,7 @@ from rich.prompt import Confirm
 from typer import Option, Typer
 
 from .commands import create_tables, clean_topology, update_contacts, update_faces
+from .commands.update_contacts import failed_boundaries
 from .commands.edge_relations import rebuild_edge_relations
 from .commands.update_topology import update
 from .watcher import start_watcher
@@ -102,11 +103,66 @@ def _live_update(
     live_update(ctx, windows, on_status=report, composite_layers=composite_layers)
 
 
-@app.command(name="update-contacts")
-def _update_contacts(fix_failed: bool = False):
-    """Update contacts"""
+@app.command(name="unify")
+def _unify(
+    source: str = Option(..., help="Map layer (id or name) holding the polygons"),
+    target: str = Option(..., help="Topological map layer to build"),
+    lines: Optional[str] = Option(None, help="Map layer holding the typed lines"),
+    gap_width: Optional[float] = Option(
+        None, help="Merge enclosed gaps narrower than this (default 10 × tolerance)"
+    ),
+    conflation_tolerance: float = Option(
+        0.0, help="How far a typed line may be from a boundary it replaces"
+    ),
+    seed: str = Option("marker", help="'marker' or 'painted'"),
+    replace: bool = Option(False, help="Clear the target layer first"),
+    dry_run: bool = Option(False, help="Report without writing anything"),
+):
+    """Unify polygons and typed lines into a topological, editable layer"""
+    from .commands.unify import print_report, unify
+    from .unify import UnifyOptions
+
     ctx = get_context()
-    update_contacts(ctx, fix_failed)
+    options = UnifyOptions(
+        tolerance=ctx.tolerance,
+        gap_width=gap_width,
+        conflation_tolerance=conflation_tolerance,
+        seed=seed,
+    )
+    report = unify(
+        ctx, source, target, lines_layer=lines, options=options,
+        replace=replace, dry_run=dry_run,
+    )
+    print_report(report)
+
+
+@app.command(name="update-contacts")
+def _update_contacts(
+    fix_failed: bool = Option(
+        False, help="Clear recorded errors, then retry those rows"
+    ),
+    include_failed: bool = Option(
+        False, help="Also retry rows with a recorded error (without clearing it first)"
+    ),
+    tolerance: Optional[float] = Option(
+        None,
+        help="Snapping tolerance for noding (defaults to the topology's precision)",
+    ),
+    filter: Optional[str] = Option(
+        None,
+        "--filter",
+        help="SQL condition over the boundary table aliased `l`, e.g. 'l.map_layer = 3'",
+    ),
+):
+    """Node pending boundary rows into the topology"""
+    ctx = get_context()
+    update_contacts(
+        ctx,
+        fix_failed,
+        include_failed=include_failed,
+        tolerance=tolerance,
+        row_filter=filter,
+    )
 
 
 @app.command(name="update-faces")
@@ -167,8 +223,6 @@ for op in ["delete", "reset"]:
 @app.command(name="show-errors")
 def show_errors():
     """Show topology errors"""
-    db = get_database()
-    _query = sql("procedures/get-contacts-with-errors")
-    res = db.run_query(_query)
-    for row in res:
+    ctx = get_context()
+    for row in failed_boundaries(ctx):
         console.print(f"[dim]{row.id}[/dim] [red]{row.topology_error}[/red]")

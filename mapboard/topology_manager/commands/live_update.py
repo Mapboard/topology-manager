@@ -186,6 +186,7 @@ class LiveUpdater:
         self.notify = notify
         self.chunk = chunk
         self._totals: dict = {}
+        self._faces_settled = False
         self._timings: dict[str, float] = {}
 
     # -- queue ------------------------------------------------------------------
@@ -223,22 +224,37 @@ class LiveUpdater:
         ).all()
         return [DirtyFace(id=r.id, map_layer=r.map_layer) for r in rows]
 
-    def _update_faces(self, window: Optional[Window]):
-        """Settle the dirty faces of the window (and whatever they re-seed)."""
+    def _update_faces(
+        self,
+        window: Optional[Window],
+        *,
+        waiting: Optional[set[tuple[int, int]]] = None,
+    ):
+        """Settle the dirty faces of the window (and whatever they re-seed).
+
+        The dirty faces outside the window stay queued. `waiting` names dirty
+        faces, as (id, map_layer), that were left so on purpose: with it, every
+        other dirty face is settled, in the window or not."""
         rebuild_dirty_edge_relations(self.ctx)
         seeds = self._dirty_faces(window)
+        if waiting is not None:
+            inside = {(s.id, s.map_layer) for s in seeds}
+            seeds += [
+                f
+                for f in self._dirty_faces()
+                if (f.id, f.map_layer) not in waiting
+                and (f.id, f.map_layer) not in inside
+            ]
         if len(seeds) == 0:
             return None
-        # A component reached from a seed may hold dirty primitives outside the
-        # window; their stored geometry must not be trusted either.
-        reshaped = seeds if window is None else self._dirty_faces()
         loop = FaceUpdateLoop(
             self.db,
             get_persister(self.db, self.ctx.face_update_mode),
             batch_size=100,
             progress=False,
         )
-        stats = loop.run(seeds, reshaped=reshaped)
+        # The loop takes a layer's whole dirty set unless told to keep to the seeds
+        stats = loop.run(seeds, seeds_only=window is not None)
         self.db.session.commit()
         return stats
 
@@ -284,6 +300,7 @@ class LiveUpdater:
         stats = self._update_faces(window)
         self._time("faces", t0)
         if stats is not None:
+            self._faces_settled = True
             self._totals["faces_created"] += stats.created
             self._totals["faces_updated"] += stats.updated
             self._totals["faces_deleted"] += stats.deleted
@@ -318,6 +335,9 @@ class LiveUpdater:
             faces_deleted=0,
         )
         self._timings = {}
+        # Whether any pass settled dirty faces, even with nothing to show for it:
+        # a deleted line dirties its faces and queues no line.
+        self._faces_settled = False
         window = windows[0] if windows else None
         try:
             for window in windows:
@@ -341,15 +361,22 @@ class LiveUpdater:
             if clean and changed:
                 # Whole-topology work, so only once the editing has been answered
                 self._report("cleaning", window)
+                # A windowed run has left dirty faces outside its window; they
+                # are still not this run's to settle after the clean.
+                waiting = None
+                if window is not None:
+                    waiting = {(f.id, f.map_layer) for f in self._dirty_faces()}
                 t0 = perf_counter()
                 clean_topology(self.ctx)
                 self.db.session.commit()
                 t0 = self._time("clean", t0)
                 # Healing edges can dirty the faces beside them
-                if self._update_faces(None) is not None:
+                if self._update_faces(window, waiting=waiting) is not None:
                     self._time("faces", t0)
 
-            if composite_layers and (changed or self._totals["faces_updated"] > 0):
+            # Composites are derived from their sources' faces and lines, so any
+            # change to those leaves them stale
+            if composite_layers and (changed or self._faces_settled):
                 self._report("composites", window)
                 t0 = perf_counter()
                 update_composite_layers(self.ctx)

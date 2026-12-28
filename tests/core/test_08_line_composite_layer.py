@@ -34,12 +34,10 @@ def db(base_db, pytestconfig):
 @fixture()
 def layers(db):
     """Fixture to create a composite layer for testing."""
-    db.run_sql(
-        """
+    db.run_sql("""
         INSERT INTO {data_schema}.polygon_type (id)
         VALUES ('unit0'), ('none') ON CONFLICT DO NOTHING;
-        """
-    )
+        """)
 
     _layers = Dict(
         {
@@ -140,12 +138,10 @@ def test_non_topological_lines_in_composite_layer(layers, mgr, db):
     """Test that non topological lines in the composite layer are updated correctly"""
     mgr.database = db
     # Create a non-topological line type
-    db.run_sql(
-        """
+    db.run_sql("""
         INSERT INTO {data_schema}.linework_type (id, topological)
         VALUES ('non-topological', false);
-        """
-    )
+        """)
 
     for lyr in [layers.basement, layers.composite]:
         add_linework_type_to_layer(db, lyr, "non-topological")
@@ -225,12 +221,10 @@ def test_non_topological_lines_removed_from_composite_layer(layers, mgr, db):
     """Non-topological lines should be carried into composite layers"""
     mgr.database = db
     # Create a non-topological line type
-    db.run_sql(
-        """
+    db.run_sql("""
         INSERT INTO {data_schema}.linework_type (id, topological)
         VALUES ('non-topological', false);
-        """
-    )
+        """)
 
     for lyr in [layers.basement, layers.composite]:
         add_linework_type_to_layer(db, lyr, "non-topological")
@@ -251,6 +245,36 @@ def test_non_topological_lines_removed_from_composite_layer(layers, mgr, db):
         dict(id=line_id, layer=layers.composite),
     ).scalar()
     assert _count == 1
+
+
+def test_parent_line_types_in_composite_layer(mgr, db):
+    """The lines a source layer is inside are carried too, so the composite allows
+    their types as well as the source's own."""
+    mgr.database = db
+    db.run_sql("""
+        INSERT INTO {data_schema}.polygon_type (id)
+        VALUES ('unit0'), ('none') ON CONFLICT DO NOTHING;
+        INSERT INTO {data_schema}.linework_type (id, topological) VALUES ('frame', true);
+        """)
+    frame = create_map_layer(db, "frame")
+    source = create_map_layer(db, "source", parent=frame)
+    other = create_map_layer(db, "other", parent=frame)
+    add_linework_type_to_layer(db, frame, "frame")
+    add_linework_type_to_layer(db, source, "bedrock")
+    add_polygon_type_to_layer(db, source, "unit0")
+    composite = create_composite_layer(db, "framed", [source, other])
+
+    insert_line(db, square(4, (0, 0)), type="frame", map_layer=frame)
+    insert_line(db, square(2, (0, 0)), type="bedrock", map_layer=source)
+    insert_polygon(db, square(1, (0, 0)), type="unit0", map_layer=source)
+    update(composite_layers=True)
+
+    assert n_lines(db, map_layer=composite) == 2
+    allowed = db.run_query(
+        "SELECT type FROM {data_schema}.map_layer_linework_type WHERE map_layer = :layer",
+        dict(layer=composite),
+    ).scalars()
+    assert set(allowed) == {"bedrock", "frame"}
 
 
 def _get_length(db, *, map_layer=None, source_layer=None, covered=False):
