@@ -117,8 +117,22 @@ def _update_composite_layer(
 
 
 def add_composite_layer_types(db, map_layer: int, layers: list[int]):
-    """Add linework and polygon types from the specified layers to the composite layer."""
-    for feature_type in ["linework", "polygon"]:
+    """Add linework and polygon types from the specified layers to the composite layer.
+
+    The composite carries the lines of the layers its sources are inside as well, so it
+    allows their line types too.
+    """
+    line_layers = list(
+        db.run_query(
+            """
+            SELECT DISTINCT p.id
+            FROM unnest(CAST(:layers AS integer[])) AS l(id)
+            CROSS JOIN LATERAL {topo_schema}.parent_map_layers(l.id) AS p(id)
+            """,
+            dict(layers=layers),
+        ).scalars()
+    )
+    for feature_type, type_layers in [("linework", line_layers), ("polygon", layers)]:
         table = Identifier(
             db.instance_params["data_schema_name"], f"map_layer_{feature_type}_type"
         )
@@ -141,7 +155,7 @@ def add_composite_layer_types(db, map_layer: int, layers: list[int]):
             dict(
                 table=table,
                 map_layer=map_layer,
-                layers=layers,
+                layers=type_layers,
             ),
         )
 

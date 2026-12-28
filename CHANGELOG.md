@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+- A composite layer now allows the line types of its sources' parent layers, whose
+  lines it carries, as well as its sources' own. An update used to fail on the
+  linework foreign key when a parent held a type no source allowed.
 - `search` identity: a face's unit is now weighted by the area each polygon
   *shares* with the face, not only by polygons wholly inside it, so a polygon a
   new contact cuts across names both sides (it used to name neither). A polygon
