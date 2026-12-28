@@ -6,6 +6,10 @@ belong to members above the line's. Lines are divided where the topology already
 them, so nothing is clipped. One that is all covered or all open is carried as drawn, and
 so is one the topology doesn't hold (`covered` is null where it never will): those have no
 geometry here, but their source's.
+
+The parts of a divided line run the way it was drawn, which the side of a line's symbol
+(a thrust's teeth) depends on. Edges can't say: they keep the direction of whatever line
+was first noded there.
 */
 INSERT INTO _composite_line (source_id, covered, geometry)
 WITH line_layers AS (
@@ -54,11 +58,11 @@ cover AS (
   FROM edges
   GROUP BY id
 ),
-divided AS (
+merged AS (
   SELECT
     d.id,
     d.covered,
-    ST_Multi(ST_LineMerge(ST_Collect(e.geom ORDER BY e.edge_id))) AS geometry
+    ST_LineMerge(ST_Collect(e.geom ORDER BY e.edge_id)) AS geometry
   FROM edges d
   JOIN cover c
     ON c.id = d.id
@@ -67,6 +71,34 @@ divided AS (
   JOIN {topo_schema}.edge_data e
     ON e.edge_id = d.edge_id
   GROUP BY d.id, d.covered
+),
+divided AS (
+  SELECT
+    m.id,
+    m.covered,
+    ST_Multi(ST_Collect(
+      CASE WHEN drawn.along < 0 THEN ST_Reverse(p.geom) ELSE p.geom END
+      ORDER BY p.path
+    )) AS geometry
+  FROM merged m
+  JOIN {boundary_table} s
+    ON s.id = m.id
+  CROSS JOIN LATERAL ST_Dump(m.geometry) p
+  CROSS JOIN LATERAL (
+    -- Which way the drawn line runs beside the part, at three places along it. A step of
+    -- more than half the line is one across the start of a ring.
+    SELECT sum(sign(step) * CASE WHEN abs(step) > 0.5 THEN -1 ELSE 1 END) AS along
+    FROM (VALUES (0.25), (0.5), (0.75)) AS f(at)
+    CROSS JOIN LATERAL (
+      SELECT
+        ST_LineLocatePoint(l.geom, ST_LineInterpolatePoint(p.geom, f.at + 0.01))
+        - ST_LineLocatePoint(l.geom, ST_LineInterpolatePoint(p.geom, f.at - 0.01)) AS step
+      FROM ST_Dump(s.geometry) l
+      ORDER BY ST_Distance(l.geom, ST_LineInterpolatePoint(p.geom, f.at)), l.path
+      LIMIT 1
+    ) x
+  ) drawn
+  GROUP BY m.id, m.covered
 )
 SELECT
   l.id,

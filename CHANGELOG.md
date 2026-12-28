@@ -31,6 +31,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - A composite's lines are announced on the `events` channel when an update writes any
   (`announce_lines`), as the linework trigger, which passes composites over, would say it,
   with `composite` true.
+- Fixed: the pieces of a partly covered line in a composite run the way the line was drawn.
+  They took the direction of the topology's edges, which keep that of the line first noded
+  there, so a reversed line's symbols stayed on the wrong side. The next update of a
+  composite rewrites the pieces that are the wrong way round.
 - Fixed: the watcher returned its connection to the pool in autocommit mode.
 
 - `search` identity: a face's unit is now weighted by the area each polygon

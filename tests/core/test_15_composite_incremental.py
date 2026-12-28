@@ -5,6 +5,7 @@ rows that needn't change alone. The first part mirrors the parity bench's test o
 same name.
 """
 
+import re
 from contextlib import contextmanager
 
 from addict import Dict
@@ -319,3 +320,71 @@ def test_line_changes_announced(mgr, db, layers, monkeypatch):
     unit(db, layers.upper, (1, 1))
     update(composite_layers=True)
     assert said[1:] == [(layers.composite, [True, True])]
+
+
+def carried(db, composite, source):
+    """The parts of a line in the composite, each as its coordinates"""
+    parts = []
+    for wkt in db.run_query(
+        "SELECT ST_AsText(geometry) FROM {data_schema}.linework "
+        "WHERE map_layer = :m AND source_id = :s ORDER BY id",
+        {"m": composite, "s": source},
+    ).scalars():
+        for part in re.findall(r"\(([^()]+)\)", wkt):
+            parts.append([tuple(map(float, p.split())) for p in part.split(",")])
+    return parts
+
+
+def reverse(db, line):
+    db.run_query(
+        "UPDATE {data_schema}.linework SET geometry = ST_Reverse(geometry) WHERE id = :id",
+        {"id": line},
+    )
+
+
+def test_pieces_follow_the_drawn_line(mgr, db, layers):
+    """A partly covered line's pieces run the way it was drawn, whichever way the edges
+    under it do: symbols on one side of a line depend on it."""
+    comp = layers.composite
+    unit(db, layers.upper, (3, 0), size=2)
+    unit(db, layers.upper, (7, 0), size=2)
+    coords = [(0, 0), (5, 0.5), (10, 0)]
+    line = insert_line(db, coords, type="bedrock", map_layer=layers.lower)
+
+    for sign in (1, -1, 1):
+        update(composite_layers=True)
+        parts = carried(db, comp, line)
+        assert len(parts) == 5
+        assert all(sign * (p[-1][0] - p[0][0]) > 0 for p in parts)
+        reverse(db, line)
+
+
+def test_pieces_follow_a_drawn_ring(mgr, db, layers):
+    """The same for a closed line, whose piece may run across the ring's start."""
+    comp = layers.composite
+    lower, _ = unit(db, layers.lower, (2, 2), size=4)
+    unit(db, layers.upper, (4, 2), size=2)
+
+    def turns(part):
+        """Twice the area swept about the ring's middle: its sign is the direction"""
+        cx, cy = 2, 2
+        return sum(
+            (x0 - cx) * (y1 - cy) - (x1 - cx) * (y0 - cy)
+            for (x0, y0), (x1, y1) in zip(part, part[1:])
+        )
+
+    drawn = db.run_query(
+        "SELECT ST_AsText(geometry) FROM {data_schema}.linework WHERE id = :id", {"id": lower}
+    ).scalar()
+    ring = [
+        tuple(map(float, p.split()))
+        for p in re.search(r"\(([^()]+)\)", drawn).group(1).split(",")
+    ]
+    sign = turns(ring)
+    for _ in range(3):
+        update(composite_layers=True)
+        parts = carried(db, comp, lower)
+        assert len(parts) == 2
+        assert all(sign * turns(p) > 0 for p in parts)
+        reverse(db, lower)
+        sign = -sign
